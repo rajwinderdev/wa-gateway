@@ -1,7 +1,9 @@
 const {
   default: makeWASocket,
   DisconnectReason,
-  Browsers
+  Browsers,
+  fetchLatestWaWebVersion,
+  fetchLatestBaileysVersion
 } = require('@whiskeysockets/baileys');
 const QRCode = require('qrcode');
 const pino = require('pino');
@@ -20,6 +22,43 @@ class SessionManager {
   constructor() {
     this.sessions = new Map(); // sessionKey -> sessionObject
     this.maxSessions = parseInt(process.env.MAX_SESSIONS || '50', 10);
+    this.cachedWaVersion = null;
+    this.cachedWaVersionAt = 0;
+  }
+
+  /**
+   * Fetch and cache the live WhatsApp Web protocol version (avoids 405 Connection Failure)
+   */
+  async getLatestWaVersion(forceRefresh = false) {
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    if (!forceRefresh && this.cachedWaVersion && (Date.now() - this.cachedWaVersionAt) < SIX_HOURS_MS) {
+      return this.cachedWaVersion;
+    }
+
+    try {
+      const waVer = await fetchLatestWaWebVersion({});
+      if (waVer && Array.isArray(waVer.version) && waVer.version.length === 3) {
+        this.cachedWaVersion = waVer.version;
+        this.cachedWaVersionAt = Date.now();
+        logger.info({ version: waVer.version }, 'Fetched latest WA Web version');
+        return waVer.version;
+      }
+    } catch (e) {
+      logger.warn({ error: e.message }, 'fetchLatestWaWebVersion failed, trying fallback');
+    }
+
+    try {
+      const bVer = await fetchLatestBaileysVersion();
+      if (bVer && Array.isArray(bVer.version) && bVer.version.length === 3) {
+        this.cachedWaVersion = bVer.version;
+        this.cachedWaVersionAt = Date.now();
+        return bVer.version;
+      }
+    } catch (e2) {
+      logger.warn({ error: e2.message }, 'fetchLatestBaileysVersion fallback failed');
+    }
+
+    return this.cachedWaVersion || undefined;
   }
 
   getSessionCount() {
@@ -149,6 +188,7 @@ class SessionManager {
 
     // Load auth state from MySQL
     session.authState = await useMySQLAuthState(sessionKey);
+    const waVersion = await this.getLatestWaVersion();
 
     // E2EE Pre-key Retry Counter & Sent Message Cache (resolves "Waiting for this message. This may take a while")
     if (!session.msgRetryCounterCache) {
@@ -158,7 +198,7 @@ class SessionManager {
       session.messageCache = new Map();
     }
 
-    const sock = makeWASocket({
+    const socketConfig = {
       auth: session.authState.state,
       logger: silentLogger,
       printQRInTerminal: false,
@@ -176,7 +216,12 @@ class SessionManager {
         }
         return { conversation: '' };
       }
-    });
+    };
+    if (waVersion) {
+      socketConfig.version = waVersion;
+    }
+
+    const sock = makeWASocket(socketConfig);
 
     session.sock = sock;
 
@@ -245,6 +290,13 @@ class SessionManager {
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         const reason = lastDisconnect?.error?.output?.payload?.error || lastDisconnect?.error?.message;
         const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+        session.lastError = reason ? (statusCode ? `${reason} (${statusCode})` : reason) : null;
+
+        if (statusCode === 405) {
+          // Force fresh WA Web version fetch on next connect attempt
+          this.cachedWaVersion = null;
+          this.cachedWaVersionAt = 0;
+        }
 
         logger.warn(
           { sessionKey, statusCode, reason },
@@ -259,6 +311,11 @@ class SessionManager {
 
         if (session.isExplicitLogout || isLoggedOut) {
           session.status = 'logged_out';
+          if (session.qrResolvers.length > 0) {
+            const resolvers = session.qrResolvers;
+            session.qrResolvers = [];
+            for (const res of resolvers) res(null);
+          }
           sendWebhook({
             event: 'connection.update',
             session_key: sessionKey,

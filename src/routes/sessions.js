@@ -37,7 +37,8 @@ router.post('/start', async (req, res) => {
       status: qrResult.status,
       qr: qrResult.qr || undefined,
       phone: session.phone || undefined,
-      name: session.name || undefined
+      name: session.name || undefined,
+      error: (!qrResult.qr && session.lastError) ? session.lastError : undefined
     });
   } catch (err) {
     let errorMsg = err.message;
@@ -75,7 +76,8 @@ router.get('/:session_key/status', async (req, res) => {
     status: session.status,
     qr: session.qrBase64 || undefined,
     phone: session.phone || undefined,
-    name: session.name || undefined
+    name: session.name || undefined,
+    error: (!session.qrBase64 && session.lastError) ? session.lastError : undefined
   });
 });
 
