@@ -43,7 +43,7 @@ app.get('/health', (req, res) => {
   return res.json({
     ok: true,
     name: 'WhatsApp Dynamic Multi-Session Gateway',
-    version: '1.3.0',
+    version: '1.3.1',
     uptime: Math.floor(process.uptime()),
     sessions: sessionManager.getSessionCount(),
     memory_mb: Math.round(mem.rss / (1024 * 1024))
@@ -55,10 +55,11 @@ app.get('/version', (req, res) => {
   const mem = process.memoryUsage();
   return res.json({
     ok: true,
-    version: '1.3.0',
-    updated_at: '2026-11-18 06:20:00',
-    changelog: 'v1.3.0: Removed experimental direct mobile protocol (whalibmob). Restored pure, stable Baileys Multi-Device engine with MySQL session pooling.',
+    version: '1.3.1',
+    updated_at: '2026-12-06 19:01:00',
+    changelog: 'v1.3.1: Dynamic live WA Web version auto-fetch (fixes 405 Connection Failure during QR pairing) and lastError propagation.',
     engines: ['baileys'],
+    wa_web_version: sessionManager.cachedWaVersion || null,
     uptime: Math.floor(process.uptime()),
     sessions: sessionManager.getSessionCount(),
     memory_mb: Math.round(mem.rss / (1024 * 1024))
